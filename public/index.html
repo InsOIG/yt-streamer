@@ -13,7 +13,7 @@ pre{background:#000;padding:.8rem;border-radius:6px;height:260px;overflow:auto;f
 <label>Destination RTMP URL + stream key<input id="dst" type="password" placeholder="rtmp://a.rtmp.youtube.com/live2/xxxx-xxxx"></label>
 <label><input type="checkbox" id="loop" checked style="width:auto"> Loop forever (re-resolve &amp; restart when it ends)</label><br><br>
 <button id="go">Start</button><button id="no">Stop</button>
-<p id="info"></p><pre id="log"></pre>
+<p id="info"></p><p id="sched" style="opacity:.7;font-size:.85rem"></p><pre id="log"></pre>
 <script>
 const $=id=>document.getElementById(id);
 async function post(p,b){const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});const j=await r.json();if(j.error)alert(j.error)}
@@ -23,6 +23,7 @@ async function poll(){
   const s=await (await fetch('/api/status')).json();
   $('pill').textContent=s.running?'LIVE':'IDLE';$('pill').style.background=s.running?'#2e7d32':'#555';
   $('info').textContent=s.running?`Source: ${s.source} · restarts: ${s.restarts} · since ${new Date(s.startedAt).toLocaleString()}`:'';
+  $('sched').textContent=s.schedule?`Schedule (${s.schedule.tz}): ${s.schedule.windows.join(' | ')} — ${s.schedule.inWindow?'inside a window':'outside windows'}`:'';
   $('log').textContent=s.logs.join('\n');$('log').scrollTop=1e9;
 }
 poll();setInterval(poll,3000);

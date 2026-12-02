@@ -18,6 +18,7 @@ if (process.env.COOKIES_TXT) {
 
 const state = { running: false, source: '', dest: '', loop: true, startedAt: null, restarts: 0, logs: [] };
 let proc = null;
+let gen = 0;
 
 const { pipeline } = require('stream/promises');
 const { Readable } = require('stream');
@@ -73,28 +74,69 @@ async function runOnce() {
   proc = null;
 }
 
-async function supervisor() {
-  while (state.running) {
+async function supervisor(myGen) {
+  while (state.running && myGen === gen) {
     const t0 = Date.now();
     try { await runOnce(); } catch (e) { log('error: ' + e.message); }
-    if (!state.running) break;
+    if (!state.running || myGen !== gen) break;
     if (!state.loop) { state.running = false; log('finished'); break; }
     state.restarts++;
     await sleep(Date.now() - t0 < 15000 ? 30000 : 3000); // back off if failing fast
   }
 }
 
-function start(source, dest, loop) {
+function start(source, dest, loop, byScheduler = false) {
   if (state.running) return;
-  Object.assign(state, { running: true, source, dest, loop, startedAt: Date.now(), restarts: 0 });
-  log('stream started');
-  supervisor();
+  gen++;
+  Object.assign(state, { running: true, source, dest, loop, byScheduler, startedAt: Date.now(), restarts: 0 });
+  log('stream started' + (byScheduler ? ' (scheduled)' : ''));
+  supervisor(gen);
 }
 function stop() {
   state.running = false;
   if (proc) proc.kill('SIGTERM');
   log('stream stopped');
 }
+
+// ---- Scheduler ----
+// SCHEDULE="Mon 03:00-14:00; Mon 15:00-24:00; Tue-Sun 05:00-08:00; Tue-Sun 18:00-21:00"
+// Day names: Mon..Sun, optional range (Tue-Sun). Times are 24h in TIMEZONE. Use 24:00 for end of day.
+// A window cannot cross midnight: split it into two (e.g. Mon 15:00-24:00 and Tue 00:00-02:00).
+const TZ = process.env.TIMEZONE || 'Asia/Kolkata';
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const cap = s => s[0].toUpperCase() + s.slice(1).toLowerCase();
+function parseSchedule(str) {
+  const out = [];
+  for (const part of (str || '').split(';').map(x => x.trim()).filter(Boolean)) {
+    const m = part.match(/^([A-Za-z]{3})(?:-([A-Za-z]{3}))?\s+(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/);
+    if (!m) throw new Error('Bad SCHEDULE entry: ' + part);
+    const a = DAYS.indexOf(cap(m[1])), b = m[2] ? DAYS.indexOf(cap(m[2])) : a;
+    const start = +m[3] * 60 + +m[4], end = +m[5] * 60 + +m[6];
+    if (a < 0 || b < 0 || end <= start || end > 1440) throw new Error('Bad SCHEDULE entry: ' + part);
+    const days = [];
+    for (let d = a; ; d = (d + 1) % 7) { days.push(d); if (d === b) break; }
+    out.push({ days, start, end, text: part });
+  }
+  return out;
+}
+function nowInTz(date = new Date()) {
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+  const get = t => p.find(x => x.type === t).value;
+  return { day: DAYS.indexOf(get('weekday')), min: +get('hour') * 60 + +get('minute') };
+}
+let windows = [];
+try { windows = parseSchedule(process.env.SCHEDULE); } catch (e) { console.error(e.message); process.exit(1); }
+const inWindow = date => { const n = nowInTz(date); return windows.some(w => w.days.includes(n.day) && n.min >= w.start && n.min < w.end); };
+
+function tick() {
+  if (!inWindow()) {
+    state.suppressed = false;
+    if (state.running && state.byScheduler) stop();
+    return;
+  }
+  if (!state.running && !state.suppressed) start(process.env.SOURCE_URL, process.env.RTMP_URL, true, true);
+}
+// ---- end scheduler ----
 
 const app = express();
 app.use(express.json());
@@ -107,18 +149,25 @@ app.use((req, res, next) => {
 });
 app.use(express.static('public'));
 
-app.get('/api/status', (req, res) => res.json({ ...state, dest: state.dest ? state.dest.replace(/\/[^/]*$/, '/***') : '' }));
+app.get('/api/status', (req, res) => res.json({ ...state, schedule: windows.length ? { tz: TZ, windows: windows.map(w => w.text), inWindow: inWindow() } : null, dest: state.dest ? state.dest.replace(/\/[^/]*$/, '/***') : '' }));
 app.post('/api/start', (req, res) => {
   const { source, dest, loop } = req.body || {};
   if (!/^https?:\/\//.test(source || '') || !/^rtmps?:\/\//.test(dest || '')) return res.status(400).json({ error: 'Need a valid YouTube URL and rtmp(s):// destination' });
   start(source, dest, loop !== false);
   res.json({ ok: true });
 });
-app.post('/api/stop', (req, res) => { stop(); res.json({ ok: true }); });
+app.post('/api/stop', (req, res) => {
+  if (windows.length && inWindow()) state.suppressed = true; // manual stop holds until this window ends
+  stop();
+  res.json({ ok: true });
+});
 
 app.listen(PORT, () => {
   console.log('listening on ' + PORT);
-  if (process.env.AUTO_START === 'true' && process.env.SOURCE_URL && process.env.RTMP_URL)
+  if (windows.length) {
+    if (!process.env.SOURCE_URL || !process.env.RTMP_URL) console.error('SCHEDULE needs SOURCE_URL and RTMP_URL env vars');
+    else { log('schedule active (' + TZ + '): ' + windows.map(w => w.text).join(' | ')); tick(); setInterval(tick, 30000); }
+  } else if (process.env.AUTO_START === 'true' && process.env.SOURCE_URL && process.env.RTMP_URL)
     start(process.env.SOURCE_URL, process.env.RTMP_URL, true); // resumes after Render restarts
   // keep the free instance from spinning down
   if (process.env.RENDER_EXTERNAL_URL)

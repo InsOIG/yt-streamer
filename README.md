@@ -18,3 +18,10 @@ Pulls a YouTube video/live (yt-dlp) or a direct .mp4 link (looped seamlessly) an
 - "Sign in to confirm you're not a bot": YouTube blocks many datacenter IPs. Export cookies.txt (Netscape format)
   from a logged-in browser and paste into a COOKIES_TXT env var.
 - Destination rejects stream: it needs H.264 + AAC; change YTDLP_FORMAT if needed.
+
+## Scheduled streaming
+Set `SCHEDULE`, `TIMEZONE` (default Asia/Kolkata), `SOURCE_URL` and `RTMP_URL`. The app starts ffmpeg when a window opens and stops it when it closes.
+- Format: `Mon 03:00-14:00; Tue-Sun 05:00-08:00` (24h clock, `24:00` = end of day, windows can't cross midnight, split them).
+- Manual Stop inside a window holds until that window ends. Streams you start manually are never stopped by the scheduler.
+- When SCHEDULE is set, AUTO_START is ignored. Use one persistent stream key with auto-start on in YouTube Studio.
+- Keep each session under ~11 h so YouTube saves a replay.

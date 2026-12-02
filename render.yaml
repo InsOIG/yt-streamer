@@ -7,6 +7,10 @@ services:
     envVars:
       - key: ADMIN_PASSWORD
         generateValue: true
+      - key: SCHEDULE
+        value: "Mon 03:00-14:00; Mon 15:00-24:00; Tue-Sun 05:00-08:00; Tue-Sun 18:00-21:00"
+      - key: TIMEZONE
+        value: Asia/Kolkata
       - key: AUTO_START
         value: "false"
       - key: SOURCE_URL
