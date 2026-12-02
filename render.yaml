@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: yt-streamer
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: AUTO_START
+        value: "false"
+      - key: SOURCE_URL
+        sync: false
+      - key: RTMP_URL
+        sync: false

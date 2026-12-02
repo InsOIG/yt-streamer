@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YT Streamer</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem;background:#111;color:#eee}
+input{width:100%;padding:.6rem;margin:.3rem 0 1rem;background:#222;color:#eee;border:1px solid #444;border-radius:6px;box-sizing:border-box}
+button{padding:.6rem 1.2rem;border:0;border-radius:6px;font-size:1rem;cursor:pointer;margin-right:.5rem}
+#go{background:#2e7d32;color:#fff}#no{background:#c62828;color:#fff}
+pre{background:#000;padding:.8rem;border-radius:6px;height:260px;overflow:auto;font-size:.8rem;white-space:pre-wrap}
+.pill{display:inline-block;padding:.2rem .7rem;border-radius:99px;font-size:.85rem}
+</style></head><body>
+<h2>YouTube → RTMP Streamer <span id="pill" class="pill"></span></h2>
+<label>YouTube video / live URL<input id="src" placeholder="https://www.youtube.com/watch?v=..."></label>
+<label>Destination RTMP URL + stream key<input id="dst" type="password" placeholder="rtmp://a.rtmp.youtube.com/live2/xxxx-xxxx"></label>
+<label><input type="checkbox" id="loop" checked style="width:auto"> Loop forever (re-resolve &amp; restart when it ends)</label><br><br>
+<button id="go">Start</button><button id="no">Stop</button>
+<p id="info"></p><pre id="log"></pre>
+<script>
+const $=id=>document.getElementById(id);
+async function post(p,b){const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});const j=await r.json();if(j.error)alert(j.error)}
+$('go').onclick=()=>post('/api/start',{source:$('src').value,dest:$('dst').value,loop:$('loop').checked}).then(poll);
+$('no').onclick=()=>post('/api/stop').then(poll);
+async function poll(){
+  const s=await (await fetch('/api/status')).json();
+  $('pill').textContent=s.running?'LIVE':'IDLE';$('pill').style.background=s.running?'#2e7d32':'#555';
+  $('info').textContent=s.running?`Source: ${s.source} · restarts: ${s.restarts} · since ${new Date(s.startedAt).toLocaleString()}`:'';
+  $('log').textContent=s.logs.join('\n');$('log').scrollTop=1e9;
+}
+poll();setInterval(poll,3000);
+</script></body></html>
